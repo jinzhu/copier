@@ -253,6 +253,48 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 		}
 	}
 
+	// Copy between arrays and slices, in either direction, and between
+	// arrays of different lengths. The whole-value conversion in set()
+	// only covers exactly matching types, so without this branch an
+	// array copied into a slice (or into an array of another length) is
+	// silently dropped. Elements are copied one by one, like the slice
+	// branch above: copying stops at the shorter side, like the builtin
+	// copy(), and a longer destination slice is truncated to the source
+	// length.
+	if (from.Kind() == reflect.Array || from.Kind() == reflect.Slice) &&
+		(to.Kind() == reflect.Array || to.Kind() == reflect.Slice) &&
+		!(from.Kind() == reflect.Slice && to.Kind() == reflect.Slice) {
+		n := from.Len()
+		if to.Kind() == reflect.Slice {
+			if to.IsNil() {
+				slice := reflect.MakeSlice(reflect.SliceOf(to.Type().Elem()), n, n)
+				to.Set(slice)
+			}
+		} else if n > to.Len() {
+			n = to.Len()
+		}
+		for i := 0; i < n; i++ {
+			if to.Kind() == reflect.Slice && to.Len() < i+1 {
+				to.Set(reflect.Append(to, reflect.New(to.Type().Elem()).Elem()))
+			}
+			isSet, err := set(to.Index(i), from.Index(i), opt.DeepCopy, converters)
+			if err != nil {
+				return err
+			}
+			if !isSet {
+				// ignore error while copying element
+				err = copier(to.Index(i).Addr().Interface(), from.Index(i).Interface(), opt)
+				if err != nil {
+					continue
+				}
+			}
+		}
+		if to.Kind() == reflect.Slice && to.Len() > from.Len() {
+			to.SetLen(from.Len())
+		}
+		return
+	}
+
 	if fromType.Kind() != reflect.Struct || toType.Kind() != reflect.Struct {
 		// skip not supported type
 		return
@@ -628,7 +670,13 @@ func set(to, from reflect.Value, deepCopy bool, converters map[converterPair]Typ
 	}
 
 	// try convert directly
-	if from.Type().ConvertibleTo(to.Type()) {
+	// A slice shorter than the destination array cannot be converted:
+	// reflect panics ("cannot convert slice with length ... to array
+	// with length ..."), so leave that case to the elementwise copy in
+	// copier() instead of converting here. A longer slice converts fine
+	// (it is truncated to the array length).
+	if from.Type().ConvertibleTo(to.Type()) &&
+		!(from.Kind() == reflect.Slice && to.Kind() == reflect.Array && from.Len() < to.Len()) {
 		to.Set(from.Convert(to.Type()))
 		return true, nil
 	}
