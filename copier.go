@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unsafe"
 )
 
 // These flags define options for tag handling
@@ -325,7 +326,9 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 
 		// check source
 		if source.IsValid() {
-			copyUnexportedStructFields(dest, source)
+			if err := copyUnexportedStructFields(dest, source, opt); err != nil {
+				return err
+			}
 
 			// Copy from source field to dest field or method
 			fromTypeFields := deepFields(fromType)
@@ -499,9 +502,9 @@ func fieldByNameOrZeroValue(source reflect.Value, fieldName string) (value refle
 	return source.FieldByName(fieldName)
 }
 
-func copyUnexportedStructFields(to, from reflect.Value) {
+func copyUnexportedStructFields(to, from reflect.Value, opt Option) error {
 	if from.Kind() != reflect.Struct || to.Kind() != reflect.Struct || !from.Type().AssignableTo(to.Type()) {
-		return
+		return nil
 	}
 
 	// create a shallow copy of 'to' to get all fields
@@ -514,7 +517,54 @@ func copyUnexportedStructFields(to, from reflect.Value) {
 			tmp.Field(i).Set(to.Field(i))
 		}
 	}
+
+	if opt.DeepCopy {
+		src := from
+		if !src.CanAddr() {
+			addrSrc := reflect.New(from.Type())
+			addrSrc.Elem().Set(from)
+			src = addrSrc.Elem()
+		}
+		if err := deepCopyUnexportedPointerFields(tmp, src, opt); err != nil {
+			return err
+		}
+	}
+
 	to.Set(tmp)
+	return nil
+}
+
+func deepCopyUnexportedPointerFields(tmp, from reflect.Value, opt Option) error {
+	for i := 0; i < tmp.NumField(); i++ {
+		field := tmp.Type().Field(i)
+		if field.PkgPath == "" || field.Anonymous {
+			continue
+		}
+		if field.Type.Kind() != reflect.Ptr {
+			continue
+		}
+		if field.Type.Elem().Kind() == reflect.Ptr {
+			continue
+		}
+		srcField := from.Field(i)
+		if srcField.IsNil() {
+			continue
+		}
+		if !srcField.CanAddr() || !tmp.Field(i).CanAddr() {
+			continue
+		}
+		srcPtr := reflect.NewAt(field.Type, unsafe.Pointer(srcField.UnsafeAddr())).Elem()
+		if srcPtr.Elem().Kind() == reflect.Interface && srcPtr.Elem().IsNil() {
+			continue
+		}
+		fresh := reflect.New(field.Type.Elem())
+		if err := copier(fresh.Interface(), srcPtr.Elem().Interface(), opt); err != nil {
+			return err
+		}
+		dstPtr := reflect.NewAt(field.Type, unsafe.Pointer(tmp.Field(i).UnsafeAddr())).Elem()
+		dstPtr.Set(fresh)
+	}
+	return nil
 }
 
 func shouldIgnore(v reflect.Value, bitFlags uint8, ignoreEmpty bool) bool {
