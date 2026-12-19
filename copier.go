@@ -196,6 +196,15 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 				elemType, _ = indirectType(elemType)
 			}
 			toValue := indirect(reflect.New(elemType))
+			if opt.IgnoreEmpty {
+				existing := to.MapIndex(toKey)
+				if existing.IsValid() {
+					existing = indirect(existing)
+					if existing.IsValid() && existing.Type() == toValue.Type() {
+						toValue.Set(existing)
+					}
+				}
+			}
 			isSet, err = set(toValue, from.MapIndex(k), opt.DeepCopy, converters)
 			if err != nil {
 				return err
