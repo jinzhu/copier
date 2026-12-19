@@ -162,6 +162,9 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 
 	// Just set it if possible to assign for normal types
 	if from.Kind() != reflect.Slice && from.Kind() != reflect.Struct && from.Kind() != reflect.Map && (from.Type().AssignableTo(to.Type()) || from.Type().ConvertibleTo(to.Type())) {
+		if conversionOverflows(from, to.Type()) {
+			return ErrNotSupported
+		}
 		if !isPtrFrom || !opt.DeepCopy {
 			to.Set(from.Convert(to.Type()))
 		} else {
@@ -629,6 +632,9 @@ func set(to, from reflect.Value, deepCopy bool, converters map[converterPair]Typ
 
 	// try convert directly
 	if from.Type().ConvertibleTo(to.Type()) {
+		if conversionOverflows(from, to.Type()) {
+			return false, ErrNotSupported
+		}
 		to.Set(from.Convert(to.Type()))
 		return true, nil
 	}
@@ -684,6 +690,31 @@ func set(to, from reflect.Value, deepCopy bool, converters map[converterPair]Typ
 	}
 
 	return false, nil
+}
+
+func conversionOverflows(from reflect.Value, toType reflect.Type) bool {
+	switch from.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		switch toType.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return reflect.Zero(toType).OverflowInt(from.Int())
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			return from.Int() < 0 || reflect.Zero(toType).OverflowUint(uint64(from.Int()))
+		}
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		switch toType.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return reflect.Zero(toType).OverflowUint(from.Uint())
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			return reflect.Zero(toType).OverflowUint(from.Uint())
+		}
+	case reflect.Float32, reflect.Float64:
+		if toType.Kind() == reflect.Float32 || toType.Kind() == reflect.Float64 {
+			return reflect.Zero(toType).OverflowFloat(from.Float())
+		}
+	}
+
+	return false
 }
 
 // lookupAndCopyWithConverter looks up the type pair, on success the TypeConverter Fn func is called to copy src to dst field.
