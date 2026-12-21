@@ -1318,6 +1318,52 @@ func TestCopyMapOfSliceValue(t *testing.T) {
 	}
 }
 
+func TestCopyMapPointerKeys(t *testing.T) {
+	first, second := 1, 1
+	src := map[*int]string{&first: "first", &second: "second", nil: "nil"}
+	for _, deep := range []bool{false, true} {
+		var dst map[*int]string
+		if err := copier.CopyWithOption(&dst, src, copier.Option{DeepCopy: deep}); err != nil {
+			t.Fatalf("DeepCopy=%v: %v", deep, err)
+		}
+		if !reflect.DeepEqual(dst, src) {
+			t.Errorf("DeepCopy=%v: got %v, want %v", deep, dst, src)
+		}
+	}
+}
+
+func TestDeepCopyStructMapKeys(t *testing.T) {
+	type key struct{ ID int }
+	src := map[key]string{{ID: 1}: "first", {ID: 2}: "second"}
+	var dst map[key]string
+	if err := copier.CopyWithOption(&dst, src, copier.Option{DeepCopy: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(dst, src) {
+		t.Errorf("got %v, want %v", dst, src)
+	}
+}
+
+func TestCopyMapKeyConverter(t *testing.T) {
+	type key int
+	var dst map[key]string
+	err := copier.CopyWithOption(&dst, map[int]string{1: "one"}, copier.Option{
+		Converters: []copier.TypeConverter{{
+			SrcType: int(0),
+			DstType: key(0),
+			Fn: func(src interface{}) (interface{}, error) {
+				return key(src.(int) + 1), nil
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dst[2] != "one" {
+		t.Errorf("expected entry at converted key 2, got %v", dst)
+	}
+}
+
 func TestCopyMapOfPtrValue(t *testing.T) {
 	intV := 3
 	intv := intV

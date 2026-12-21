@@ -182,13 +182,15 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 		}
 
 		for _, k := range from.MapKeys() {
-			toKey := indirect(reflect.New(toType.Key()))
-			isSet, err := set(toKey, k, opt.DeepCopy, converters)
+			// Keys must still identify the same entries after a deep copy.
+			// In particular, allocating a new pointer changes the key.
+			toKey := reflect.New(toType.Key()).Elem()
+			isSet, err := lookupAndCopyWithConverter(toKey, k, converters)
 			if err != nil {
 				return err
 			}
 			if !isSet {
-				return fmt.Errorf("%w map, old key: %v, new key: %v", ErrNotSupported, k.Type(), toType.Key())
+				toKey = k.Convert(toType.Key())
 			}
 
 			elemType := toType.Elem()
