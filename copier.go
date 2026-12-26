@@ -212,7 +212,12 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 					break
 				}
 				elemType = reflect.PtrTo(elemType)
-				toValue = toValue.Addr()
+				// Values deeper than one pointer level are not addressable after
+				// the first Addr call. Allocate each remaining pointer level and
+				// copy the value into it instead of calling Addr on a pointer.
+				ptr := reflect.New(toValue.Type())
+				ptr.Elem().Set(toValue)
+				toValue = ptr
 			}
 		}
 		return
