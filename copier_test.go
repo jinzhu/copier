@@ -2018,3 +2018,265 @@ func TestCopyIncompatibleSliceElements(t *testing.T) {
 	})
 }
 
+type ptrMethodUser struct {
+	Name string
+	Age  int32
+}
+
+func (u *ptrMethodUser) DoubleAge() int32 {
+	return 2 * u.Age
+}
+
+type ptrMethodEmployee struct {
+	Name      string
+	Age       int32
+	DoubleAge int32
+}
+
+func TestDeepCopySlicePointerReceiverMethod(t *testing.T) {
+	from := []ptrMethodUser{
+		{Name: "Alice", Age: 18},
+		{Name: "Bob", Age: 30},
+	}
+
+	t.Run("empty destination slice", func(t *testing.T) {
+		var to []ptrMethodEmployee
+		if err := copier.CopyWithOption(&to, from, copier.Option{DeepCopy: true}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(to) != 2 {
+			t.Fatalf("expected length 2, got %d", len(to))
+		}
+		if to[0].DoubleAge != 36 || to[1].DoubleAge != 60 {
+			t.Errorf("expected DoubleAge [36 60], got [%d %d]", to[0].DoubleAge, to[1].DoubleAge)
+		}
+		if to[0].Name != "Alice" || to[0].Age != 18 || to[1].Name != "Bob" || to[1].Age != 30 {
+			t.Errorf("unexpected copied elements: %+v", to)
+		}
+	})
+
+	t.Run("prefilled destination slice", func(t *testing.T) {
+		to := []ptrMethodEmployee{
+			{Name: "Old1", Age: 1, DoubleAge: 99},
+			{Name: "Old2", Age: 2, DoubleAge: 100},
+		}
+		if err := copier.CopyWithOption(&to, from, copier.Option{DeepCopy: true}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(to) != 2 {
+			t.Fatalf("expected length 2, got %d", len(to))
+		}
+		if to[0].DoubleAge != 36 || to[1].DoubleAge != 60 {
+			t.Errorf("expected DoubleAge [36 60], got [%d %d]", to[0].DoubleAge, to[1].DoubleAge)
+		}
+		if to[0].Name != "Alice" || to[0].Age != 18 || to[1].Name != "Bob" || to[1].Age != 30 {
+			t.Errorf("unexpected copied elements: %+v", to)
+		}
+	})
+
+	t.Run("non-DeepCopy destination slice", func(t *testing.T) {
+		var to []ptrMethodEmployee
+		if err := copier.Copy(&to, from); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(to) != 2 {
+			t.Fatalf("expected length 2, got %d", len(to))
+		}
+		if to[0].DoubleAge != 36 || to[1].DoubleAge != 60 {
+			t.Errorf("expected DoubleAge [36 60], got [%d %d]", to[0].DoubleAge, to[1].DoubleAge)
+		}
+	})
+
+	t.Run("pointer element slice with nil entry under DeepCopy", func(t *testing.T) {
+		fromPtrs := []*ptrMethodUser{
+			{Name: "Alice", Age: 18},
+			nil,
+			{Name: "Bob", Age: 30},
+		}
+		var to []ptrMethodEmployee
+		if err := copier.CopyWithOption(&to, fromPtrs, copier.Option{DeepCopy: true}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(to) != 3 {
+			t.Fatalf("expected length 3, got %d", len(to))
+		}
+		if to[0].DoubleAge != 36 || to[1].DoubleAge != 0 || to[2].DoubleAge != 60 {
+			t.Errorf("expected DoubleAge [36 0 60], got [%d %d %d]", to[0].DoubleAge, to[1].DoubleAge, to[2].DoubleAge)
+		}
+	})
+}
+
+func TestDeepCopySliceTypeConverter(t *testing.T) {
+	t.Run("whole-slice converter called once", func(t *testing.T) {
+		from := []User{
+			{Name: "Alice", Age: 18},
+			{Name: "Bob", Age: 30},
+		}
+		want := []Employee{
+			{Name: "Converted", DoubleAge: 42},
+		}
+		calls := 0
+		var to []Employee
+		err := copier.CopyWithOption(&to, from, copier.Option{
+			DeepCopy: true,
+			Converters: []copier.TypeConverter{
+				{
+					SrcType: []User{},
+					DstType: []Employee{},
+					Fn: func(src interface{}) (interface{}, error) {
+						calls++
+						return want, nil
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 1 {
+			t.Errorf("expected converter to be called 1 time, got %d", calls)
+		}
+		if !reflect.DeepEqual(to, want) {
+			t.Errorf("got %+v, want %+v", to, want)
+		}
+	})
+
+	t.Run("whole-slice converter not called when both slices are nil", func(t *testing.T) {
+		var from []User
+		var to []Employee
+		calls := 0
+		err := copier.CopyWithOption(&to, from, copier.Option{
+			DeepCopy: true,
+			Converters: []copier.TypeConverter{
+				{
+					SrcType: []User{},
+					DstType: []Employee{},
+					Fn: func(src interface{}) (interface{}, error) {
+						calls++
+						return []Employee{}, nil
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 0 {
+			t.Errorf("expected converter to be called 0 times, got %d", calls)
+		}
+	})
+
+	t.Run("element converter still runs without DeepCopy", func(t *testing.T) {
+		from := []int{1, 2, 3}
+		var to []int
+		calls := 0
+		err := copier.CopyWithOption(&to, from, copier.Option{
+			DeepCopy: false,
+			Converters: []copier.TypeConverter{
+				{
+					SrcType: int(0),
+					DstType: int(0),
+					Fn: func(src interface{}) (interface{}, error) {
+						calls++
+						return src.(int) * 10, nil
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 3 {
+			t.Errorf("expected element converter to be called 3 times, got %d", calls)
+		}
+		want := []int{10, 20, 30}
+		if !reflect.DeepEqual(to, want) {
+			t.Errorf("got %v, want %v", to, want)
+		}
+	})
+
+	t.Run("whole-slice converter returning nil clears destination", func(t *testing.T) {
+		from := []User{{Name: "Alice", Age: 18}}
+		to := []Employee{{Name: "Existing", DoubleAge: 99}}
+		calls := 0
+		err := copier.CopyWithOption(&to, from, copier.Option{
+			DeepCopy: true,
+			Converters: []copier.TypeConverter{
+				{
+					SrcType: []User{},
+					DstType: []Employee{},
+					Fn: func(src interface{}) (interface{}, error) {
+						calls++
+						return nil, nil
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 1 {
+			t.Errorf("expected converter to be called 1 time, got %d", calls)
+		}
+		if to != nil {
+			t.Errorf("expected nil destination slice, got %+v", to)
+		}
+	})
+
+	t.Run("whole-slice converter called once for []interface{} source", func(t *testing.T) {
+		from := []interface{}{"a", "b"}
+		want := []string{"converted"}
+		calls := 0
+		var to []string
+		err := copier.CopyWithOption(&to, from, copier.Option{
+			DeepCopy: true,
+			Converters: []copier.TypeConverter{
+				{
+					SrcType: []interface{}{},
+					DstType: []string{},
+					Fn: func(src interface{}) (interface{}, error) {
+						calls++
+						return want, nil
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 1 {
+			t.Errorf("expected converter to be called 1 time, got %d", calls)
+		}
+		if !reflect.DeepEqual(to, want) {
+			t.Errorf("got %v, want %v", to, want)
+		}
+	})
+
+	t.Run("whole-slice converter error falls back without panic", func(t *testing.T) {
+		from := []User{{Name: "Alice", Age: 18}}
+		var to []Employee
+		calls := 0
+		err := copier.CopyWithOption(&to, from, copier.Option{
+			DeepCopy: true,
+			Converters: []copier.TypeConverter{
+				{
+					SrcType: []User{},
+					DstType: []Employee{},
+					Fn: func(src interface{}) (interface{}, error) {
+						calls++
+						return nil, errors.New("converter failed")
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if calls != 1 {
+			t.Errorf("expected converter to be called 1 time, got %d", calls)
+		}
+		if len(to) != 1 || to[0].Name != "Alice" || to[0].DoubleAge != 36 {
+			t.Errorf("unexpected fallback result: %+v", to)
+		}
+	})
+}

@@ -223,6 +223,12 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 		if from.IsNil() && to.IsNil() {
 			return
 		}
+		if len(converters) > 0 {
+			if ok, e := lookupAndCopyWithConverter(to, from, converters); e == nil && ok {
+				// converter supported
+				return
+			}
+		}
 		if to.IsNil() {
 			slice := reflect.MakeSlice(reflect.SliceOf(to.Type().Elem()), from.Len(), from.Cap())
 			to.Set(slice)
@@ -252,7 +258,9 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 					}
 					// ignore error while copy slice element
 					var fromElemVal interface{}
-					if fromElem.IsValid() {
+					if fromElem.CanAddr() {
+						fromElemVal = fromElem.Addr().Interface()
+					} else {
 						fromElemVal = fromElem.Interface()
 					}
 					err = copier(to.Index(i).Addr().Interface(), fromElemVal, opt)
