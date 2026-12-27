@@ -176,6 +176,11 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 		if !fromType.Key().ConvertibleTo(toType.Key()) {
 			return ErrMapKeyNotMatch
 		}
+		// Keep a nil source map nil when the destination is nil. This mirrors
+		// the slice path and avoids turning a nil map into an empty map.
+		if from.IsNil() && to.IsNil() {
+			return
+		}
 
 		if to.IsNil() {
 			to.Set(reflect.MakeMapWithSize(toType, from.Len()))
