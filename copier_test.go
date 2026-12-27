@@ -1244,6 +1244,18 @@ func TestCopyMapOfInt(t *testing.T) {
 	}
 }
 
+func TestCopyNilMapKeepsDestinationNil(t *testing.T) {
+	var src map[string]int
+	var dst map[string]int
+
+	if err := copier.Copy(&dst, src); err != nil {
+		t.Fatalf("copying a nil map returned an error: %v", err)
+	}
+	if dst != nil {
+		t.Fatalf("copying a nil map should keep the destination nil, got %#v", dst)
+	}
+}
+
 func TestCopyMapOfSliceValue(t *testing.T) {
 	// case1: map's value is a simple slice
 	key, value := 2, 3
