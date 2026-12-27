@@ -220,3 +220,26 @@ func TestCopyFromBaseToSqlNullWithOptionDeepCopy(t *testing.T) {
 		t.Errorf("b.H = %v, want %v", b.H, "deep")
 	}
 }
+
+func TestDeepCopyPointerToInterface(t *testing.T) {
+	type source struct {
+		Value *interface{}
+	}
+	type destination struct {
+		Value *interface{}
+	}
+
+	var value interface{} = 4
+	from := source{Value: &value}
+	var to destination
+
+	if err := copier.CopyWithOption(&to, &from, copier.Option{DeepCopy: true}); err != nil {
+		t.Fatal(err)
+	}
+	if to.Value == nil || *to.Value != 4 {
+		t.Fatalf("copied interface value = %#v, want 4", to.Value)
+	}
+	if to.Value == from.Value {
+		t.Fatal("copied interface pointer aliases source")
+	}
+}
