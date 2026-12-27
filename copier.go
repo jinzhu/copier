@@ -191,12 +191,21 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 				return fmt.Errorf("%w map, old key: %v, new key: %v", ErrNotSupported, k.Type(), toType.Key())
 			}
 
+			fromValue := from.MapIndex(k)
+			// Preserve nil map values for destination types that can represent nil.
+			// Calling set on a nil pointer falls through to its invalid Elem value,
+			// which previously produced a newly allocated zero destination pointer.
+			if isNilValue(fromValue) && isNilableKind(toType.Elem().Kind()) {
+				to.SetMapIndex(toKey, reflect.Zero(toType.Elem()))
+				continue
+			}
+
 			elemType := toType.Elem()
 			if elemType.Kind() != reflect.Slice {
 				elemType, _ = indirectType(elemType)
 			}
 			toValue := indirect(reflect.New(elemType))
-			isSet, err = set(toValue, from.MapIndex(k), opt.DeepCopy, converters)
+			isSet, err = set(toValue, fromValue, opt.DeepCopy, converters)
 			if err != nil {
 				return err
 			}
@@ -908,4 +917,17 @@ func fieldByName(v reflect.Value, name string, caseSensitive bool) reflect.Value
 
 	// If no match found, return zero value
 	return reflect.Value{}
+}
+
+func isNilableKind(kind reflect.Kind) bool {
+	switch kind {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+		return true
+	default:
+		return false
+	}
+}
+
+func isNilValue(value reflect.Value) bool {
+	return value.IsValid() && isNilableKind(value.Kind()) && value.IsNil()
 }
