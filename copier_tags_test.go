@@ -204,3 +204,21 @@ func TestCopyTagFieldName(t *testing.T) {
 		}
 	})
 }
+
+func TestCopyTagWhitespaceAndEmptySegments(t *testing.T) {
+	type source struct {
+		Name string
+	}
+	type destination struct {
+		Name string `copier:" override, "`
+	}
+
+	dst := destination{Name: "old"}
+	src := source{Name: "new"}
+	if err := copier.CopyWithOption(&dst, src, copier.Option{IgnoreEmpty: true}); err != nil {
+		t.Fatal(err)
+	}
+	if dst.Name != src.Name {
+		t.Fatalf("expected %q, got %q", src.Name, dst.Name)
+	}
+}
