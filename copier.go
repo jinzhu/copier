@@ -582,7 +582,8 @@ func set(to, from reflect.Value, deepCopy bool, converters map[converterPair]Typ
 		return true, nil
 	}
 
-	if to.Kind() == reflect.Ptr {
+	destinationWasPtr := to.Kind() == reflect.Ptr
+	if destinationWasPtr {
 		// set `to` to nil if from is nil
 		if from.Kind() == reflect.Ptr && from.IsNil() {
 			to.Set(reflect.Zero(to.Type()))
@@ -613,9 +614,19 @@ func set(to, from reflect.Value, deepCopy bool, converters map[converterPair]Typ
 	if deepCopy {
 		toKind := to.Kind()
 		if toKind == reflect.Interface && to.IsNil() {
-			if reflect.TypeOf(from.Interface()) != nil {
-				to.Set(reflect.New(reflect.TypeOf(from.Interface())).Elem())
-				toKind = reflect.TypeOf(to.Interface()).Kind()
+			// Use the value behind source pointers when choosing the concrete
+			// type for an interface. Otherwise copying *interface{} stores the
+			// source pointer itself in the destination interface.
+			fromValue := from
+			for fromValue.Kind() == reflect.Interface || (destinationWasPtr && fromValue.Kind() == reflect.Ptr) {
+				if fromValue.IsNil() {
+					break
+				}
+				fromValue = fromValue.Elem()
+			}
+			if fromValue.IsValid() {
+				to.Set(reflect.New(fromValue.Type()).Elem())
+				toKind = fromValue.Kind()
 			}
 		}
 		if from.Kind() == reflect.Ptr && from.IsNil() {
@@ -628,7 +639,7 @@ func set(to, from reflect.Value, deepCopy bool, converters map[converterPair]Typ
 	}
 
 	// try convert directly
-	if from.Type().ConvertibleTo(to.Type()) {
+	if from.Type().ConvertibleTo(to.Type()) && !(deepCopy && destinationWasPtr && from.Kind() == reflect.Ptr && to.Kind() == reflect.Interface) {
 		to.Set(from.Convert(to.Type()))
 		return true, nil
 	}
