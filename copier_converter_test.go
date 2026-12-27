@@ -95,6 +95,42 @@ func TestCopyWithTypeConverters(t *testing.T) {
 	}
 }
 
+func TestCopyWithConverterToNonNilEmptySlice(t *testing.T) {
+	type source struct {
+		Value string
+	}
+	type destination struct {
+		Value string
+		Extra int
+	}
+
+	convert := copier.TypeConverter{
+		SrcType: source{},
+		DstType: destination{},
+		Fn: func(value interface{}) (interface{}, error) {
+			return destination{Value: value.(source).Value + "!"}, nil
+		},
+	}
+
+	for _, destinationSlice := range []interface{}{&[]destination{}, &[]*destination{}} {
+		sourceSlice := []source{{Value: "a"}, {Value: "b"}}
+		if err := copier.CopyWithOption(destinationSlice, &sourceSlice, copier.Option{Converters: []copier.TypeConverter{convert}}); err != nil {
+			t.Fatalf("copy failed: %v", err)
+		}
+
+		switch destinationSlice := destinationSlice.(type) {
+		case *[]destination:
+			if len(*destinationSlice) != 2 || (*destinationSlice)[0].Value != "a!" || (*destinationSlice)[1].Value != "b!" {
+				t.Fatalf("unexpected destination slice: %#v", *destinationSlice)
+			}
+		case *[]*destination:
+			if len(*destinationSlice) != 2 || (*destinationSlice)[0].Value != "a!" || (*destinationSlice)[1].Value != "b!" {
+				t.Fatalf("unexpected destination slice: %#v", *destinationSlice)
+			}
+		}
+	}
+}
+
 func TestCopyWithConverterAndAnnotation(t *testing.T) {
 	type SrcStruct struct {
 		Field1 string

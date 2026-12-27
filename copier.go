@@ -293,14 +293,14 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 			if ok, e := set(dest, source, opt.DeepCopy, converters); e == nil && ok {
 				if isSlice {
 					// FIXME: maybe should check the other types?
+					value := dest
 					if to.Type().Elem().Kind() == reflect.Ptr {
-						to.Index(i).Set(dest.Addr())
+						value = dest.Addr()
+					}
+					if to.Len() < i+1 {
+						to.Set(reflect.Append(to, value))
 					} else {
-						if to.Len() < i+1 {
-							reflect.Append(to, dest)
-						} else {
-							to.Index(i).Set(dest)
-						}
+						to.Index(i).Set(value)
 					}
 				} else {
 					to.Set(dest)
