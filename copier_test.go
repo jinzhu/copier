@@ -1774,3 +1774,19 @@ func TestNestedNilPointerStruct(t *testing.T) {
 		t.Errorf("to (%v) value should equal from (%v) value", to.Title, from.Title)
 	}
 }
+
+func TestCopyRecursiveAnonymousPointer(t *testing.T) {
+	type recursiveNode struct {
+		*recursiveNode
+		Value int
+	}
+
+	src := recursiveNode{Value: 42}
+	var dst recursiveNode
+	if err := copier.Copy(&dst, src); err != nil {
+		t.Fatalf("Copy returned error: %v", err)
+	}
+	if dst.Value != src.Value {
+		t.Fatalf("Value = %d, want %d", dst.Value, src.Value)
+	}
+}

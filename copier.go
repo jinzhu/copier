@@ -531,30 +531,40 @@ func deepFields(reflectType reflect.Type) []reflect.StructField {
 	if ok {
 		return cache
 	}
-	var res []reflect.StructField
-	if reflectType, _ = indirectType(reflectType); reflectType.Kind() == reflect.Struct {
-		fields := make([]reflect.StructField, 0, reflectType.NumField())
 
-		for i := 0; i < reflectType.NumField(); i++ {
-			v := reflectType.Field(i)
-			// PkgPath is the package path that qualifies a lower case (unexported)
-			// field name. It is empty for upper case (exported) field names.
-			// See https://golang.org/ref/spec#Uniqueness_of_identifiers
-			if v.PkgPath == "" {
-				fields = append(fields, v)
-				if v.Anonymous {
-					// also consider fields of anonymous fields as fields of the root
-					fields = append(fields, deepFields(v.Type)...)
-				}
-			}
-		}
-		res = fields
-	}
-
+	res := deepFieldsWithSeen(reflectType, make(map[reflect.Type]bool))
 	deepFieldsLock.Lock()
 	deepFieldsMap[reflectType] = res
 	deepFieldsLock.Unlock()
 	return res
+}
+
+func deepFieldsWithSeen(reflectType reflect.Type, seen map[reflect.Type]bool) []reflect.StructField {
+	if seen[reflectType] {
+		return nil
+	}
+	seen[reflectType] = true
+	defer delete(seen, reflectType)
+
+	if reflectType, _ = indirectType(reflectType); reflectType.Kind() != reflect.Struct {
+		return nil
+	}
+
+	fields := make([]reflect.StructField, 0, reflectType.NumField())
+	for i := 0; i < reflectType.NumField(); i++ {
+		v := reflectType.Field(i)
+		// PkgPath is the package path that qualifies a lower case (unexported)
+		// field name. It is empty for upper case (exported) field names.
+		// See https://golang.org/ref/spec#Uniqueness_of_identifiers
+		if v.PkgPath == "" {
+			fields = append(fields, v)
+			if v.Anonymous {
+				// also consider fields of anonymous fields as fields of the root
+				fields = append(fields, deepFieldsWithSeen(v.Type, seen)...)
+			}
+		}
+	}
+	return fields
 }
 
 func indirect(reflectValue reflect.Value) reflect.Value {
