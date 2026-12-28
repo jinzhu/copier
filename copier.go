@@ -371,7 +371,8 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 					}
 
 					if destFieldNotSet {
-						break
+						// An inaccessible embedded pointer should not prevent other fields being copied.
+						continue
 					}
 
 					toField := fieldByName(dest, destFieldName, opt.CaseSensitive)
@@ -533,26 +534,13 @@ func deepFields(reflectType reflect.Type) []reflect.StructField {
 	}
 	var res []reflect.StructField
 	if reflectType, _ = indirectType(reflectType); reflectType.Kind() == reflect.Struct {
-		fields := make([]reflect.StructField, 0, reflectType.NumField())
-
-		for i := 0; i < reflectType.NumField(); i++ {
-			v := reflectType.Field(i)
-			// PkgPath is the package path that qualifies a lower case (unexported)
-			// field name. It is empty for upper case (exported) field names.
-			// See https://golang.org/ref/spec#Uniqueness_of_identifiers
-			if v.PkgPath == "" {
-				fields = append(fields, v)
-				if v.Anonymous {
-					// also consider fields of anonymous fields as fields of the root
-					fields = append(fields, deepFields(v.Type)...)
-				}
-			} else if v.Anonymous {
-				// An unexported embedded struct cannot be copied itself, but
-				// its exported fields are promoted to the root.
-				fields = append(fields, deepFields(v.Type)...)
+		// Use the same visibility rules as fieldByName: a hidden or ambiguous
+		// field's tags must not affect a visible field with the same name.
+		for _, field := range reflect.VisibleFields(reflectType) {
+			if field.PkgPath == "" {
+				res = append(res, field)
 			}
 		}
-		res = fields
 	}
 
 	deepFieldsLock.Lock()
@@ -875,13 +863,9 @@ func driverValuer(v reflect.Value) (i driver.Valuer, ok bool) {
 }
 
 func fieldByName(v reflect.Value, name string, caseSensitive bool) reflect.Value {
-	if caseSensitive {
-		return v.FieldByName(name)
-	}
-
-	// For case-insensitive matching, prioritize exported fields
-	// First try exact match (might be the exported field)
-	if field := v.FieldByName(name); field.IsValid() {
+	// The path to a promoted field can contain a nil embedded pointer.
+	// Preserve exact matching before trying the case-insensitive lookup.
+	if field := fieldByNameOrZeroValue(v, name); caseSensitive || field.IsValid() {
 		return field
 	}
 
@@ -892,7 +876,7 @@ func fieldByName(v reflect.Value, name string, caseSensitive bool) reflect.Value
 
 	for _, fieldType := range reflect.VisibleFields(v.Type()) {
 		if strings.EqualFold(fieldType.Name, name) {
-			field := v.FieldByIndex(fieldType.Index)
+			field := fieldByNameOrZeroValue(v, fieldType.Name)
 			candidates = append(candidates, field)
 			candidateFields = append(candidateFields, fieldType)
 		}
