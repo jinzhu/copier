@@ -46,3 +46,37 @@ func BenchmarkJsonMarshalCopy(b *testing.B) {
 		employee.Role(user.Role)
 	}
 }
+
+// Mix exact names, case-insensitive matches and fields absent from the destination.
+func BenchmarkCopyFieldLookup(b *testing.B) {
+	type Source struct {
+		UserID, OrderID, TenantID, ProductID, SellerID, CampaignID int
+		Name, Email, AvatarURL, HomeURL, InternalNote, RequestID   string
+	}
+	type Dest struct {
+		UserId, OrderId, TenantId, ProductId, SellerId, CampaignId int
+		Name, Email, AvatarUrl, HomeUrl                            string
+	}
+	src := make([]Source, 256)
+	for i := range src {
+		src[i] = Source{UserID: i + 1, Name: "Alice", HomeURL: "home"}
+	}
+	b.Run("Single", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			var dst Dest
+			if err := copier.Copy(&dst, &src[0]); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("Batch", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			var dst []Dest
+			if err := copier.Copy(&dst, &src); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
