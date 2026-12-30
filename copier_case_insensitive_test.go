@@ -108,3 +108,52 @@ func TestCaseInsensitiveMatchingWithEmbeddedField(t *testing.T) {
 		t.Fatalf("unexported field should not be copied, got %q", dest.name)
 	}
 }
+
+func TestCaseInsensitivePromotedPointer(t *testing.T) {
+	type User struct {
+		UserId int
+	}
+	type Details struct {
+		*User
+	}
+	type Dest struct {
+		*Details
+	}
+	type Source struct {
+		UserID int
+	}
+
+	var dst []Dest
+	if err := CopyWithOption(&dst, []Source{{1}, {}, {3}}, Option{IgnoreEmpty: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(dst) != 3 || dst[0].Details == nil || dst[0].User == nil || dst[0].UserId != 1 ||
+		dst[1].Details != nil || dst[2].Details == nil || dst[2].User == nil || dst[2].UserId != 3 {
+		t.Fatalf("unexpected destinations: %+v", dst)
+	}
+
+	var strict Dest
+	if err := CopyWithOption(&strict, Source{2}, Option{CaseSensitive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if strict.Details != nil {
+		t.Fatal("case-sensitive lookup initialized a non-matching path")
+	}
+}
+
+func TestCaseInsensitiveOnlyInitializesSelectedField(t *testing.T) {
+	type Other struct {
+		UserID int
+	}
+	type Dest struct {
+		UserId int
+		*Other
+	}
+	var dst Dest
+	if err := Copy(&dst, struct{ USERID int }{42}); err != nil {
+		t.Fatal(err)
+	}
+	if dst.UserId != 42 || dst.Other != nil {
+		t.Fatalf("expected only the first exported match, got %+v", dst)
+	}
+}

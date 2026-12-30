@@ -272,6 +272,11 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 		}
 	}
 
+	var fields destinationFields
+	if amount > 1 {
+		fields.paths = make(map[string][]int)
+	}
+
 	for i := 0; i < amount; i++ {
 		var dest, source reflect.Value
 
@@ -345,37 +350,11 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 				srcFieldName, destFieldName := getFieldName(name, flgs, fieldNamesMapping)
 
 				if fromField := fieldByNameOrZeroValue(source, srcFieldName); fromField.IsValid() && !shouldIgnore(fromField, fieldFlags, opt.IgnoreEmpty) {
-					// process for nested anonymous field
-					destFieldNotSet := false
-					if f, ok := dest.Type().FieldByName(destFieldName); ok {
-						// only initialize parent embedded struct pointer in the path
-						for idx := range f.Index[:len(f.Index)-1] {
-							destField := dest.FieldByIndex(f.Index[:idx+1])
-
-							if destField.Kind() != reflect.Ptr {
-								continue
-							}
-
-							if !destField.IsNil() {
-								continue
-							}
-							if !destField.CanSet() {
-								destFieldNotSet = true
-								break
-							}
-
-							// destField is a nil pointer that can be set
-							newValue := reflect.New(destField.Type().Elem())
-							destField.Set(newValue)
+					if path := fields.index(toType, destFieldName, opt.CaseSensitive); path != nil {
+						toField := destinationField(dest, path)
+						if !toField.IsValid() {
+							break
 						}
-					}
-
-					if destFieldNotSet {
-						break
-					}
-
-					toField := fieldByName(dest, destFieldName, opt.CaseSensitive)
-					if toField.IsValid() {
 						if toField.CanSet() {
 							isSet, err := set(toField, fromField, opt.DeepCopy, converters)
 							if err != nil {
@@ -420,7 +399,8 @@ func copier(toValue interface{}, fromValue interface{}, opt Option) (err error) 
 				}
 
 				if fromMethod.IsValid() && fromMethod.Type().NumIn() == 0 && fromMethod.Type().NumOut() == 1 && !shouldIgnore(fromMethod, flgs.BitFlags[name], opt.IgnoreEmpty) {
-					if toField := fieldByName(dest, destFieldName, opt.CaseSensitive); toField.IsValid() && toField.CanSet() {
+					path := fields.index(toType, destFieldName, opt.CaseSensitive)
+					if toField := destinationField(dest, path); toField.IsValid() && toField.CanSet() {
 						values := fromMethod.Call([]reflect.Value{})
 						if len(values) >= 1 {
 							set(toField, values[0], opt.DeepCopy, converters)
@@ -870,42 +850,62 @@ func driverValuer(v reflect.Value) (i driver.Valuer, ok bool) {
 	return
 }
 
-func fieldByName(v reflect.Value, name string, caseSensitive bool) reflect.Value {
-	if caseSensitive {
-		return v.FieldByName(name)
+// destinationFields is local to a single copy with one destination type.
+// Reuse paths (including misses) across rows, never the values they point to.
+type destinationFields struct {
+	visible []reflect.StructField
+	paths   map[string][]int
+}
+
+func (d *destinationFields) index(typ reflect.Type, name string, caseSensitive bool) []int {
+	if path, ok := d.paths[name]; ok {
+		return path
 	}
 
-	// For case-insensitive matching, prioritize exported fields
-	// First try exact match (might be the exported field)
-	if field := v.FieldByName(name); field.IsValid() {
-		return field
-	}
-
-	// If exact match fails, perform case-insensitive matching
-	// but prioritize exported fields while preserving promoted-field lookup.
-	var candidates []reflect.Value
-	var candidateFields []reflect.StructField
-
-	for _, fieldType := range reflect.VisibleFields(v.Type()) {
-		if strings.EqualFold(fieldType.Name, name) {
-			field := v.FieldByIndex(fieldType.Index)
-			candidates = append(candidates, field)
-			candidateFields = append(candidateFields, fieldType)
+	field, found := typ.FieldByName(name)
+	path := field.Index
+	if !found && !caseSensitive {
+		if d.visible == nil {
+			d.visible = reflect.VisibleFields(typ)
+		}
+		// Prefer the first exported match, retaining the first unexported
+		// match only as a fallback. Do not dereference other candidates.
+		for i := range d.visible {
+			f := &d.visible[i]
+			if !strings.EqualFold(f.Name, name) {
+				continue
+			}
+			if f.IsExported() {
+				path = f.Index
+				break
+			}
+			if path == nil {
+				path = f.Index
+			}
 		}
 	}
+	if d.paths != nil {
+		d.paths[name] = path
+	}
+	return path
+}
 
-	// If there are multiple candidate fields, prioritize exported ones
-	for i, candidate := range candidates {
-		if candidateFields[i].IsExported() {
-			return candidate
+// Initialize only the embedded pointers on the selected path.
+func destinationField(dest reflect.Value, path []int) reflect.Value {
+	if path == nil {
+		return reflect.Value{}
+	}
+	for _, index := range path {
+		if dest.Kind() == reflect.Ptr {
+			if dest.IsNil() {
+				if !dest.CanSet() {
+					return reflect.Value{}
+				}
+				dest.Set(reflect.New(dest.Type().Elem()))
+			}
+			dest = dest.Elem()
 		}
+		dest = dest.Field(index)
 	}
-
-	// If no exported field found, return the first match (preserve original behavior)
-	if len(candidates) > 0 {
-		return candidates[0]
-	}
-
-	// If no match found, return zero value
-	return reflect.Value{}
+	return dest
 }
